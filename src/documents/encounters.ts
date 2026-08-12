@@ -2,6 +2,7 @@ import { Swords } from 'lucide-react';
 import encounterTyp from '@/typst/templates/encounter.typ?raw';
 import { EncounterForm } from '@/components/forms/EncounterForm';
 import { jsonBackedBuildSource } from '@/typst/preamble';
+import { uid } from '@/data/uid';
 import type { DocumentMetaFields } from '@/data/types';
 import type { DocumentMetadata } from './types';
 
@@ -12,10 +13,12 @@ export interface EncounterDocument extends DocumentMetaFields {
   objective: string;
   victory: string;
   failure: string;
-  malice: { cost: number; name: string; description: string }[];
+  malice: { id: number; cost: number; name: string; description: string }[];
   groups: {
+    id: number;
     label: string;
     creatures: {
+      id: number;
       name: string;
       stamina: string;
       stability: number;
@@ -45,6 +48,14 @@ export const encountersMetadata: DocumentMetadata<EncounterDocument> = {
     malice: [],
     groups: [],
     content: '',
+  }),
+  normalize: (data) => ({
+    ...data,
+    malice: data.malice.map((m) => (m.id ? m : { ...m, id: uid() })),
+    groups: data.groups.map((g) => ({
+      ...(g.id ? g : { ...g, id: uid() }),
+      creatures: g.creatures.map((c) => (c.id ? c : { ...c, id: uid() })),
+    })),
   }),
   buildSource: jsonBackedBuildSource<EncounterDocument>({
     importPath: IMPORT_PATH,

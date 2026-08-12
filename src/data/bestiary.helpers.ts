@@ -1,7 +1,9 @@
-import type { Monster } from './bestiary.types';
+import { uid } from './uid';
+import type { Feature, Monster } from './bestiary.types';
 
 export function emptyMonster(): Monster {
   return {
+    id: uid(),
     name: '',
     level: 1,
     roles: [],
@@ -19,4 +21,18 @@ export function emptyMonster(): Monster {
     presence: 0,
     features: [],
   };
+}
+
+// Assigns a stable client-side id to a Feature if it lacks one. Used to
+// backfill bestiary data loaded from JSON (which has no id field) and
+// legacy saved documents authored before the id was added.
+export function normalizeFeature(f: Feature): Feature {
+  return f.id ? f : { ...f, id: uid() };
+}
+
+export function normalizeMonster(m: Monster): Monster {
+  const features = m.features.map(normalizeFeature);
+  const sameFeatures = features.every((f, i) => f === m.features[i]);
+  if (m.id && sameFeatures) return m;
+  return { ...m, id: m.id || uid(), features };
 }

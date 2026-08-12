@@ -1,5 +1,7 @@
-import { useState, useCallback } from 'react';
+import { useState } from 'react';
+import { uid } from '@/data/uid';
 import type { Monster, Feature, Effect } from '@/data/bestiary';
+import { NumericInput, OptionalNumericInput } from '@/components/inputs/NumericInput';
 import { ChevronDown, ChevronUp, ChevronRight, X, Plus, ArrowUp, ArrowDown } from 'lucide-react';
 
 // ── Shared styles ────────────────────────────────────────────────────────────
@@ -7,18 +9,11 @@ import { ChevronDown, ChevronUp, ChevronRight, X, Plus, ArrowUp, ArrowDown } fro
 const inputClass = 'bg-surface-container-high text-on-surface text-sm font-body px-2 py-1.5 rounded-sm border border-outline-variant/30 focus:outline-none focus:ring-1 focus:ring-primary';
 const labelClass = 'text-[10px] font-label text-on-surface-variant/70';
 
-// ── ID helper ────────────────────────────────────────────────────────────────
-
-let _nextId = 1;
-function uid() {
-  return _nextId++;
-}
-
 // ── Empty defaults ───────────────────────────────────────────────────────────
 
-function emptyAbilityFeature(): Feature & { _id: number } {
+function emptyAbilityFeature(): Feature {
   return {
-    _id: uid(),
+    id: uid(),
     type: 'feature',
     feature_type: 'ability',
     name: '',
@@ -33,26 +28,14 @@ function emptyAbilityFeature(): Feature & { _id: number } {
   };
 }
 
-function emptyTraitFeature(): Feature & { _id: number } {
+function emptyTraitFeature(): Feature {
   return {
-    _id: uid(),
+    id: uid(),
     type: 'feature',
     feature_type: 'trait',
     name: '',
     effects: [{ effect: '' }],
   };
-}
-
-// ── Keyed wrappers for stable list rendering ────────────────────────────────
-
-type KeyedFeature = Feature & { _id: number };
-
-function keyFeatures(features: Feature[]): KeyedFeature[] {
-  return features.map((f) => ({ ...f, _id: uid() }));
-}
-
-function stripKeys(features: KeyedFeature[]): Feature[] {
-  return features.map(({ _id, ...rest }) => rest);
 }
 
 // ── Main component ───────────────────────────────────────────────────────────
@@ -65,68 +48,33 @@ interface MonsterEditorProps {
 
 export function MonsterEditor({ monster, onChange, onRemove }: MonsterEditorProps) {
   const [expanded, setExpanded] = useState(!monster.name);
-  const [features, setFeatures] = useState<KeyedFeature[]>(() => keyFeatures(monster.features));
 
-  const update = useCallback(
-    (field: string, value: unknown) => {
-      onChange({ ...monster, [field]: value });
-    },
-    [monster, onChange],
-  );
+  const update = <K extends keyof Monster>(field: K, value: Monster[K]) => {
+    onChange({ ...monster, [field]: value });
+  };
 
-  const updateFeature = useCallback(
-    (id: number, updater: (f: KeyedFeature) => KeyedFeature) => {
-      setFeatures((prev) => {
-        const next = prev.map((f) => (f._id === id ? updater(f) : f));
-        onChange({ ...monster, features: stripKeys(next) });
-        return next;
-      });
-    },
-    [monster, onChange],
-  );
+  const setFeatures = (features: Feature[]) => onChange({ ...monster, features });
 
-  const addAbility = useCallback(() => {
-    setFeatures((prev) => {
-      const next = [...prev, emptyAbilityFeature()];
-      onChange({ ...monster, features: stripKeys(next) });
-      return next;
-    });
-  }, [monster, onChange]);
+  const updateFeature = (id: number, updater: (f: Feature) => Feature) => {
+    setFeatures(monster.features.map((f) => (f.id === id ? updater(f) : f)));
+  };
 
-  const addTrait = useCallback(() => {
-    setFeatures((prev) => {
-      const next = [...prev, emptyTraitFeature()];
-      onChange({ ...monster, features: stripKeys(next) });
-      return next;
-    });
-  }, [monster, onChange]);
+  const addAbility = () => setFeatures([...monster.features, emptyAbilityFeature()]);
+  const addTrait = () => setFeatures([...monster.features, emptyTraitFeature()]);
 
-  const removeFeature = useCallback(
-    (id: number) => {
-      setFeatures((prev) => {
-        const next = prev.filter((f) => f._id !== id);
-        onChange({ ...monster, features: stripKeys(next) });
-        return next;
-      });
-    },
-    [monster, onChange],
-  );
+  const removeFeature = (id: number) => {
+    setFeatures(monster.features.filter((f) => f.id !== id));
+  };
 
-  const moveFeature = useCallback(
-    (id: number, direction: -1 | 1) => {
-      setFeatures((prev) => {
-        const idx = prev.findIndex((f) => f._id === id);
-        if (idx < 0) return prev;
-        const target = idx + direction;
-        if (target < 0 || target >= prev.length) return prev;
-        const next = [...prev];
-        [next[idx], next[target]] = [next[target], next[idx]];
-        onChange({ ...monster, features: stripKeys(next) });
-        return next;
-      });
-    },
-    [monster, onChange],
-  );
+  const moveFeature = (id: number, direction: -1 | 1) => {
+    const idx = monster.features.findIndex((f) => f.id === id);
+    if (idx < 0) return;
+    const target = idx + direction;
+    if (target < 0 || target >= monster.features.length) return;
+    const next = [...monster.features];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    setFeatures(next);
+  };
 
   // ── Collapsed summary row ──────────────────────────────────────────────────
 
@@ -188,9 +136,9 @@ export function MonsterEditor({ monster, onChange, onRemove }: MonsterEditorProp
       <Section label="Identity">
         <div className="grid grid-cols-[1fr_60px] md:grid-cols-[1fr_60px_1fr_60px] gap-2">
           <LabeledInput label="Name" value={monster.name} onChange={(v) => update('name', v)} />
-          <LabeledInput label="Level" type="number" value={monster.level} onChange={(v) => update('level', parseInt(v) || 1)} />
+          <LabeledNumericInput label="Level" value={monster.level} onChange={(n) => update('level', n)} min={1} />
           <LabeledInput label="Roles" value={monster.roles.join(', ')} onChange={(v) => update('roles', v.split(',').map((s) => s.trim()).filter(Boolean))} />
-          <LabeledInput label="EV" type="number" value={monster.ev ?? ''} onChange={(v) => update('ev', v ? parseInt(v) || 0 : null)} />
+          <LabeledOptionalNumericInput label="EV" value={monster.ev} onChange={(n) => update('ev', n)} />
         </div>
         <LabeledInput label="Ancestry" value={monster.ancestry.join(', ')} onChange={(v) => update('ancestry', v.split(',').map((s) => s.trim()).filter(Boolean))} />
       </Section>
@@ -199,10 +147,10 @@ export function MonsterEditor({ monster, onChange, onRemove }: MonsterEditorProp
       <Section label="Combat Stats">
         <div className="grid grid-cols-5 gap-2">
           <LabeledInput label="Size" value={monster.size} onChange={(v) => update('size', v)} />
-          <LabeledInput label="Speed" type="number" value={monster.speed} onChange={(v) => update('speed', parseInt(v) || 0)} />
-          <LabeledInput label="Stamina" type="number" value={monster.stamina} onChange={(v) => update('stamina', parseInt(v) || 0)} />
-          <LabeledInput label="Stability" type="number" value={monster.stability} onChange={(v) => update('stability', parseInt(v) || 0)} />
-          <LabeledInput label="Free Strike" type="number" value={monster.free_strike} onChange={(v) => update('free_strike', parseInt(v) || 0)} />
+          <LabeledNumericInput label="Speed" value={monster.speed} onChange={(n) => update('speed', n)} />
+          <LabeledNumericInput label="Stamina" value={monster.stamina} onChange={(n) => update('stamina', n)} />
+          <LabeledNumericInput label="Stability" value={monster.stability} onChange={(n) => update('stability', n)} />
+          <LabeledNumericInput label="Free Strike" value={monster.free_strike} onChange={(n) => update('free_strike', n)} />
         </div>
         <div className="grid grid-cols-3 gap-2">
           <LabeledInput label="Immunities" value={(monster.immunities ?? []).join(', ')} onChange={(v) => { const arr = v.split(',').map((s) => s.trim()).filter(Boolean); update('immunities', arr.length ? arr : undefined); }} placeholder="e.g., Fire 5" />
@@ -215,12 +163,11 @@ export function MonsterEditor({ monster, onChange, onRemove }: MonsterEditorProp
       <Section label="Characteristics">
         <div className="grid grid-cols-5 gap-2">
           {(['might', 'agility', 'reason', 'intuition', 'presence'] as const).map((key) => (
-            <LabeledInput
+            <LabeledNumericInput
               key={key}
               label={key.charAt(0).toUpperCase() + key.slice(1)}
-              type="number"
               value={monster[key]}
-              onChange={(v) => update(key, parseInt(v) || 0)}
+              onChange={(n) => update(key, n)}
             />
           ))}
         </div>
@@ -228,25 +175,25 @@ export function MonsterEditor({ monster, onChange, onRemove }: MonsterEditorProp
 
       {/* Features (Abilities + Traits) */}
       <Section label="Features">
-        {features.map((feat, idx) => (
+        {monster.features.map((feat, idx) => (
           <FeatureWrapper
-            key={feat._id}
+            key={feat.id}
             feature={feat}
             isFirst={idx === 0}
-            isLast={idx === features.length - 1}
-            onMoveUp={() => moveFeature(feat._id, -1)}
-            onMoveDown={() => moveFeature(feat._id, 1)}
-            onRemove={() => removeFeature(feat._id)}
+            isLast={idx === monster.features.length - 1}
+            onMoveUp={() => moveFeature(feat.id, -1)}
+            onMoveDown={() => moveFeature(feat.id, 1)}
+            onRemove={() => removeFeature(feat.id)}
           >
             {feat.feature_type === 'ability' ? (
               <AbilityFeatureEditor
                 feature={feat}
-                onChange={(updater) => updateFeature(feat._id, updater)}
+                onChange={(updater) => updateFeature(feat.id, updater)}
               />
             ) : (
               <TraitFeatureEditor
                 feature={feat}
-                onChange={(updater) => updateFeature(feat._id, updater)}
+                onChange={(updater) => updateFeature(feat.id, updater)}
               />
             )}
           </FeatureWrapper>
@@ -271,7 +218,7 @@ function FeatureWrapper({
   onRemove,
   children,
 }: {
-  feature: KeyedFeature;
+  feature: Feature;
   isFirst: boolean;
   isLast: boolean;
   onMoveUp: () => void;
@@ -344,10 +291,10 @@ function AbilityFeatureEditor({
   feature,
   onChange,
 }: {
-  feature: KeyedFeature;
-  onChange: (updater: (f: KeyedFeature) => KeyedFeature) => void;
+  feature: Feature;
+  onChange: (updater: (f: Feature) => Feature) => void;
 }) {
-  const set = (field: string, value: unknown) =>
+  const set = <K extends keyof Feature>(field: K, value: Feature[K]) =>
     onChange((f) => ({ ...f, [field]: value }));
 
   const updateEffect = (index: number, patch: Partial<Effect>) => {
@@ -428,14 +375,18 @@ function AbilityFeatureEditor({
           <div className="grid grid-cols-[80px_1fr] gap-2">
             <div>
               <div className={labelClass}>Bonus</div>
-              <input type="number" className={`${inputClass} w-full text-center`} value={feature.effects[prIndex].roll ?? 0} onChange={(e) => updateEffect(prIndex, { roll: parseInt(e.target.value) || 0 })} />
+              <NumericInput
+                className={`${inputClass} w-full text-center`}
+                value={feature.effects[prIndex].roll ?? 0}
+                onChange={(n) => updateEffect(prIndex, { roll: n })}
+              />
             </div>
             <div />
           </div>
           {(['tier1', 'tier2', 'tier3'] as const).map((tier, i) => (
             <div key={tier} className="grid grid-cols-[80px_1fr] gap-2">
               <span className={`${inputClass} text-center text-xs flex items-center justify-center`}>
-                {i === 0 ? '\u226411' : i === 1 ? '12-16' : '17+'}
+                {i === 0 ? '≤11' : i === 1 ? '12-16' : '17+'}
               </span>
               <input className={inputClass} value={feature.effects[prIndex][tier] ?? ''} onChange={(e) => updateEffect(prIndex, { [tier]: e.target.value })} placeholder="Result" />
             </div>
@@ -499,8 +450,8 @@ function TraitFeatureEditor({
   feature,
   onChange,
 }: {
-  feature: KeyedFeature;
-  onChange: (updater: (f: KeyedFeature) => KeyedFeature) => void;
+  feature: Feature;
+  onChange: (updater: (f: Feature) => Feature) => void;
 }) {
   return (
     <div className="grid grid-cols-[1fr_2fr] gap-2">
@@ -540,25 +491,59 @@ function LabeledInput({
   label,
   value,
   onChange,
-  type = 'text',
   placeholder,
 }: {
   label: string;
-  value: string | number;
+  value: string;
   onChange: (value: string) => void;
-  type?: string;
   placeholder?: string;
 }) {
   return (
     <div>
       <div className={labelClass}>{label}</div>
       <input
-        type={type}
+        type="text"
         className={`${inputClass} w-full`}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
       />
+    </div>
+  );
+}
+
+function LabeledNumericInput({
+  label,
+  value,
+  onChange,
+  min,
+}: {
+  label: string;
+  value: number;
+  onChange: (n: number) => void;
+  min?: number;
+}) {
+  return (
+    <div>
+      <div className={labelClass}>{label}</div>
+      <NumericInput className={`${inputClass} w-full`} value={value} onChange={onChange} min={min} />
+    </div>
+  );
+}
+
+function LabeledOptionalNumericInput({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number | null;
+  onChange: (n: number | null) => void;
+}) {
+  return (
+    <div>
+      <div className={labelClass}>{label}</div>
+      <OptionalNumericInput className={`${inputClass} w-full`} value={value} onChange={onChange} />
     </div>
   );
 }

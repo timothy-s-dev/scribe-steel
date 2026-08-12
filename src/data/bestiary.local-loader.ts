@@ -1,5 +1,14 @@
+import { normalizeFeature, normalizeMonster } from './bestiary.helpers';
 import type { Monster, MonsterGroup, MonsterSummary, GroupSummary } from './bestiary.types';
 import indexData from './bestiary/index.json';
+
+function normalizeGroup(g: MonsterGroup): MonsterGroup {
+  return {
+    ...g,
+    malice: g.malice.map(normalizeFeature),
+    monsters: g.monsters.map(normalizeMonster),
+  };
+}
 
 // ── Lazy-load modules (returns promises, not eager imports) ─────────────────
 
@@ -30,7 +39,7 @@ export async function loadGroup(groupName: string): Promise<MonsterGroup | null>
   if (!loader) return null;
 
   const mod = await loader();
-  return mod.default;
+  return normalizeGroup(mod.default);
 }
 
 export async function loadMonsterByName(monsterName: string): Promise<Monster | null> {

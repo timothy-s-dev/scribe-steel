@@ -1,120 +1,33 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { X, Plus, Download } from 'lucide-react';
 import { loadMonsterByName, type Feature, type MonsterGroup, type MonsterSummary } from '@/data/bestiary';
 import { useFetchDocument } from '@/hooks/queries/useDocument';
 import { useIndex } from '@/hooks/queries/useIndex';
-import { useEmitOnChange } from '@/hooks/useEmitOnChange';
+import { uid } from '@/data/uid';
+import { NumericInput, OptionalNumericInput } from '@/components/inputs/NumericInput';
 import type { IndexItem } from '@/data/types';
 import type { EncounterDocument } from '@/documents/encounters';
 
-interface MaliceEntry {
-  id: number;
-  cost: number;
-  name: string;
-  description: string;
-}
-
-interface CreatureEntry {
-  id: number;
-  name: string;
-  stamina: string;
-  stability: number;
-  speed: number;
-  freeStrike: string;
-  distance: string;
-  notes: string;
-  count: number | null;
-}
-
-interface GroupEntry {
-  id: number;
-  label: string;
-  creatures: CreatureEntry[];
-}
-
-interface EncounterFormState {
-  title: string;
-  objective: string;
-  victory: string;
-  failure: string;
-  malice: MaliceEntry[];
-  groups: GroupEntry[];
-  content: string;
-}
-
-let nextId = 1;
-function id() {
-  return nextId++;
-}
+type MaliceEntry = EncounterDocument['malice'][number];
+type GroupEntry = EncounterDocument['groups'][number];
+type CreatureEntry = GroupEntry['creatures'][number];
 
 function emptyCreature(): CreatureEntry {
-  return { id: id(), name: '', stamina: '', stability: 0, speed: 5, freeStrike: '', distance: 'Melee 1', notes: '', count: null };
+  return { id: uid(), name: '', stamina: '', stability: 0, speed: 5, freeStrike: '', distance: 'Melee 1', notes: '' };
 }
 
 function emptyGroup(): GroupEntry {
-  return { id: id(), label: '', creatures: [emptyCreature()] };
+  return { id: uid(), label: '', creatures: [emptyCreature()] };
 }
 
 function emptyMalice(): MaliceEntry {
-  return { id: id(), cost: 3, name: '', description: '' };
-}
-
-function savedToFormState(saved: EncounterDocument): EncounterFormState {
-  return {
-    title: saved.title,
-    objective: saved.objective,
-    victory: saved.victory,
-    failure: saved.failure,
-    malice: saved.malice.map((m) => ({ id: id(), ...m })),
-    groups: saved.groups.map((g) => ({
-      id: id(),
-      label: g.label,
-      creatures: g.creatures.map((c) => ({
-        id: id(),
-        name: c.name,
-        stamina: c.stamina,
-        stability: c.stability,
-        speed: c.speed,
-        freeStrike: c.freeStrike,
-        distance: c.distance,
-        notes: c.notes,
-        count: c.count ?? null,
-      })),
-    })),
-    content: saved.content,
-  };
-}
-
-function formStateToSaved(s: EncounterFormState, name: string): EncounterDocument {
-  return {
-    version: 1,
-    name,
-    title: s.title,
-    objective: s.objective,
-    victory: s.victory,
-    failure: s.failure,
-    malice: s.malice.map((m) => ({ cost: m.cost, name: m.name, description: m.description })),
-    groups: s.groups.map((g) => ({
-      label: g.label,
-      creatures: g.creatures.map((c) => ({
-        name: c.name,
-        stamina: c.stamina,
-        stability: c.stability,
-        speed: c.speed,
-        freeStrike: c.freeStrike,
-        distance: c.distance,
-        notes: c.notes,
-        ...(c.count != null && c.count > 0 ? { count: c.count } : {}),
-      })),
-    })),
-    content: s.content,
-  };
+  return { id: uid(), cost: 3, name: '', description: '' };
 }
 
 function maliceFeatureToEntry(f: Feature): MaliceEntry {
   const cost = f.cost ? parseInt(f.cost, 10) || 0 : 0;
   const description = f.effects.map((e) => e.effect).filter(Boolean).join(' ');
-  return { id: id(), cost, name: f.name, description };
+  return { id: uid(), cost, name: f.name, description };
 }
 
 function monstersOf(item: IndexItem): MonsterSummary[] {
@@ -126,72 +39,65 @@ const labelClass = 'text-xs font-label text-on-surface-variant';
 const smallInputClass = 'bg-surface-container-high text-on-surface text-sm font-body px-1.5 py-1 rounded-sm border border-outline-variant/30 focus:outline-none focus:ring-1 focus:ring-primary';
 
 interface EncounterFormProps {
-  initialSaved: EncounterDocument;
+  value: EncounterDocument;
   onChange: (saved: EncounterDocument) => void;
 }
 
-export function EncounterForm({ initialSaved, onChange }: EncounterFormProps) {
-  const [form, setForm] = useState<EncounterFormState>(() => savedToFormState(initialSaved));
+export function EncounterForm({ value, onChange }: EncounterFormProps) {
   const fetchDocument = useFetchDocument();
   const { data: monsterIndex } = useIndex('monsters');
   const allGroups = useMemo(() => monsterIndex?.items ?? [], [monsterIndex?.items]);
 
-  const emitValue = useMemo(
-    () => formStateToSaved(form, initialSaved.name),
-    [form, initialSaved.name],
-  );
-  useEmitOnChange(emitValue, onChange);
-
-  const updateForm = useCallback(
-    (updater: (prev: EncounterFormState) => EncounterFormState) => {
-      setForm(updater);
+  const update = useCallback(
+    (updater: (prev: EncounterDocument) => EncounterDocument) => {
+      onChange(updater(value));
     },
-    [],
+    [value, onChange],
   );
 
-  const addMalice = useCallback(() => updateForm((p) => ({ ...p, malice: [...p.malice, emptyMalice()] })), [updateForm]);
-  const removeMalice = useCallback((mid: number) => updateForm((p) => ({ ...p, malice: p.malice.filter((m) => m.id !== mid) })), [updateForm]);
-  const updateMalice = useCallback((mid: number, field: keyof MaliceEntry, value: string | number) => {
-    updateForm((p) => ({ ...p, malice: p.malice.map((m) => (m.id === mid ? { ...m, [field]: value } : m)) }));
-  }, [updateForm]);
+  const addMalice = () => update((p) => ({ ...p, malice: [...p.malice, emptyMalice()] }));
+  const removeMalice = (mid: number) => update((p) => ({ ...p, malice: p.malice.filter((m) => m.id !== mid) }));
+  const updateMalice = <K extends keyof MaliceEntry>(mid: number, field: K, fieldValue: MaliceEntry[K]) => {
+    update((p) => ({ ...p, malice: p.malice.map((m) => (m.id === mid ? { ...m, [field]: fieldValue } : m)) }));
+  };
 
-  const addGroup = useCallback(() => updateForm((p) => ({ ...p, groups: [...p.groups, emptyGroup()] })), [updateForm]);
-  const removeGroup = useCallback((gid: number) => updateForm((p) => ({ ...p, groups: p.groups.filter((g) => g.id !== gid) })), [updateForm]);
-  const updateGroupLabel = useCallback((gid: number, label: string) => {
-    updateForm((p) => ({ ...p, groups: p.groups.map((g) => (g.id === gid ? { ...g, label } : g)) }));
-  }, [updateForm]);
+  const addGroup = () => update((p) => ({ ...p, groups: [...p.groups, emptyGroup()] }));
+  const removeGroup = (gid: number) => update((p) => ({ ...p, groups: p.groups.filter((g) => g.id !== gid) }));
+  const updateGroupLabel = (gid: number, label: string) => {
+    update((p) => ({ ...p, groups: p.groups.map((g) => (g.id === gid ? { ...g, label } : g)) }));
+  };
 
-  const addCreature = useCallback((gid: number) => {
-    updateForm((p) => ({
+  const addCreature = (gid: number) => {
+    update((p) => ({
       ...p,
       groups: p.groups.map((g) => (g.id === gid ? { ...g, creatures: [...g.creatures, emptyCreature()] } : g)),
     }));
-  }, [updateForm]);
-  const removeCreature = useCallback((gid: number, cid: number) => {
-    updateForm((p) => ({
+  };
+  const removeCreature = (gid: number, cid: number) => {
+    update((p) => ({
       ...p,
       groups: p.groups.map((g) =>
         g.id === gid ? { ...g, creatures: g.creatures.filter((c) => c.id !== cid) } : g,
       ),
     }));
-  }, [updateForm]);
-  const updateCreature = useCallback((gid: number, cid: number, field: keyof CreatureEntry, value: string | number | null) => {
-    updateForm((p) => ({
+  };
+  const updateCreature = <K extends keyof CreatureEntry>(gid: number, cid: number, field: K, fieldValue: CreatureEntry[K]) => {
+    update((p) => ({
       ...p,
       groups: p.groups.map((g) =>
         g.id === gid
-          ? { ...g, creatures: g.creatures.map((c) => (c.id === cid ? { ...c, [field]: value } : c)) }
+          ? { ...g, creatures: g.creatures.map((c) => (c.id === cid ? { ...c, [field]: fieldValue } : c)) }
           : g,
       ),
     }));
-  }, [updateForm]);
+  };
 
   const fillFromBestiary = useCallback(
     async (gid: number, cid: number, monsterName: string) => {
       const m = await loadMonsterByName(monsterName);
       if (!m) return;
       const firstAbility = m.features.find((f: Feature) => f.feature_type === 'ability');
-      updateForm((p) => ({
+      update((p) => ({
         ...p,
         groups: p.groups.map((g) =>
           g.id === gid
@@ -207,8 +113,6 @@ export function EncounterForm({ initialSaved, onChange }: EncounterFormProps) {
                         speed: m.speed,
                         freeStrike: String(m.free_strike),
                         distance: firstAbility?.distance ?? 'Melee 1',
-                        notes: c.notes,
-                        count: c.count,
                       }
                     : c,
                 ),
@@ -217,7 +121,7 @@ export function EncounterForm({ initialSaved, onChange }: EncounterFormProps) {
         ),
       }));
     },
-    [updateForm],
+    [update],
   );
 
   const importMaliceFromGroup = useCallback(
@@ -227,9 +131,9 @@ export function EncounterForm({ initialSaved, onChange }: EncounterFormProps) {
       const group = await fetchDocument<MonsterGroup>('monsters', entry.fileId);
       if (!group || group.malice.length === 0) return;
       const entries = group.malice.map(maliceFeatureToEntry);
-      updateForm((p) => ({ ...p, malice: [...p.malice, ...entries] }));
+      update((p) => ({ ...p, malice: [...p.malice, ...entries] }));
     },
-    [allGroups, fetchDocument, updateForm],
+    [allGroups, fetchDocument, update],
   );
 
   const groupsWithMalice = useMemo(
@@ -243,30 +147,29 @@ export function EncounterForm({ initialSaved, onChange }: EncounterFormProps) {
         <section className="space-y-2">
           <SectionHeader>Encounter Info</SectionHeader>
           <Field label="Title">
-            <input className={inputClass} value={form.title} onChange={(e) => updateForm((p) => ({ ...p, title: e.target.value }))} />
+            <input className={inputClass} value={value.title} onChange={(e) => update((p) => ({ ...p, title: e.target.value }))} />
           </Field>
           <Field label="Objective">
-            <textarea className={inputClass} rows={2} value={form.objective} onChange={(e) => updateForm((p) => ({ ...p, objective: e.target.value }))} />
+            <textarea className={inputClass} rows={2} value={value.objective} onChange={(e) => update((p) => ({ ...p, objective: e.target.value }))} />
           </Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Victory">
-              <textarea className={inputClass} rows={2} value={form.victory} onChange={(e) => updateForm((p) => ({ ...p, victory: e.target.value }))} />
+              <textarea className={inputClass} rows={2} value={value.victory} onChange={(e) => update((p) => ({ ...p, victory: e.target.value }))} />
             </Field>
             <Field label="Failure">
-              <textarea className={inputClass} rows={2} value={form.failure} onChange={(e) => updateForm((p) => ({ ...p, failure: e.target.value }))} />
+              <textarea className={inputClass} rows={2} value={value.failure} onChange={(e) => update((p) => ({ ...p, failure: e.target.value }))} />
             </Field>
           </div>
         </section>
 
         <section className="space-y-2">
           <SectionHeader>Malice Features</SectionHeader>
-          {form.malice.map((m) => (
+          {value.malice.map((m) => (
             <div key={m.id} className="flex gap-1.5 items-start">
-              <input
-                type="number"
+              <NumericInput
                 className={`${smallInputClass} w-12 text-center`}
                 value={m.cost}
-                onChange={(e) => updateMalice(m.id, 'cost', parseInt(e.target.value) || 0)}
+                onChange={(n) => updateMalice(m.id, 'cost', n)}
                 title="Cost"
               />
               <input
@@ -317,7 +220,7 @@ export function EncounterForm({ initialSaved, onChange }: EncounterFormProps) {
 
         <section className="space-y-3">
           <SectionHeader>Creature Groups</SectionHeader>
-          {form.groups.map((g) => (
+          {value.groups.map((g) => (
             <div key={g.id} className="space-y-2 rounded-sm bg-surface-container-low/50 p-2.5">
               <div className="flex gap-1.5 items-center">
                 <input
@@ -341,7 +244,7 @@ export function EncounterForm({ initialSaved, onChange }: EncounterFormProps) {
                   key={c.id}
                   creature={c}
                   monsterGroups={allGroups}
-                  onUpdate={(field, value) => updateCreature(g.id, c.id, field, value)}
+                  onUpdate={(field, fieldValue) => updateCreature(g.id, c.id, field, fieldValue as never)}
                   onFill={(name) => fillFromBestiary(g.id, c.id, name)}
                   onRemove={() => removeCreature(g.id, c.id)}
                 />
@@ -358,8 +261,8 @@ export function EncounterForm({ initialSaved, onChange }: EncounterFormProps) {
           <textarea
             className={inputClass}
             rows={4}
-            value={form.content}
-            onChange={(e) => updateForm((p) => ({ ...p, content: e.target.value }))}
+            value={value.content}
+            onChange={(e) => update((p) => ({ ...p, content: e.target.value }))}
             placeholder="Freeform Typst content (markup supported)"
           />
         </section>
@@ -406,7 +309,7 @@ function CreatureRow({
 }: {
   creature: CreatureEntry;
   monsterGroups: IndexItem[];
-  onUpdate: (field: keyof CreatureEntry, value: string | number | null) => void;
+  onUpdate: <K extends keyof CreatureEntry>(field: K, value: CreatureEntry[K]) => void;
   onFill: (name: string) => void;
   onRemove: () => void;
 }) {
@@ -451,10 +354,10 @@ function CreatureRow({
           <input className={`${smallInputClass} w-full text-center`} value={creature.stamina} onChange={(e) => onUpdate('stamina', e.target.value)} />
         </MiniField>
         <MiniField label="Stab" width="w-12">
-          <input type="number" className={`${smallInputClass} w-full text-center`} value={creature.stability} onChange={(e) => onUpdate('stability', parseInt(e.target.value) || 0)} />
+          <NumericInput className={`${smallInputClass} w-full text-center`} value={creature.stability} onChange={(n) => onUpdate('stability', n)} />
         </MiniField>
         <MiniField label="Spd" width="w-12">
-          <input type="number" className={`${smallInputClass} w-full text-center`} value={creature.speed} onChange={(e) => onUpdate('speed', parseInt(e.target.value) || 0)} />
+          <NumericInput className={`${smallInputClass} w-full text-center`} value={creature.speed} onChange={(n) => onUpdate('speed', n)} />
         </MiniField>
         <MiniField label="FS" width="w-12">
           <input className={`${smallInputClass} w-full text-center`} value={creature.freeStrike} onChange={(e) => onUpdate('freeStrike', e.target.value)} />
@@ -463,11 +366,10 @@ function CreatureRow({
           <input className={`${smallInputClass} w-full`} value={creature.distance} onChange={(e) => onUpdate('distance', e.target.value)} />
         </MiniField>
         <MiniField label="×" width="w-10">
-          <input
-            type="number"
+          <OptionalNumericInput
             className={`${smallInputClass} w-full text-center`}
-            value={creature.count ?? ''}
-            onChange={(e) => onUpdate('count', e.target.value ? parseInt(e.target.value) || null : null)}
+            value={creature.count ?? null}
+            onChange={(n) => onUpdate('count', n ?? undefined)}
             placeholder="-"
           />
         </MiniField>

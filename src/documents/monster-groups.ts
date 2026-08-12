@@ -1,5 +1,6 @@
 import { Users } from 'lucide-react';
 import { MonsterGroupForm } from '@/components/forms/MonsterGroupForm';
+import { normalizeFeature, normalizeMonster } from '@/data/bestiary.helpers';
 import type { DocumentMetaFields } from '@/data/types';
 import type { Feature, Monster } from '@/data/bestiary';
 import type { DocumentMetadata } from './types';
@@ -19,6 +20,11 @@ export const monsterGroupsMetadata: DocumentMetadata<MonsterGroupDocument> = {
     name,
     malice: [],
     monsters: [],
+  }),
+  normalize: (data) => ({
+    ...data,
+    malice: data.malice.map(normalizeFeature),
+    monsters: data.monsters.map(normalizeMonster),
   }),
   indexFields: (data) => ({
     hasMalice: data.malice.length > 0,

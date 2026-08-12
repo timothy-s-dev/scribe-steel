@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { X, Plus, Copy } from 'lucide-react';
 import { getAllMonsterSummaries, loadMonsterByName, emptyMonster } from '@/data/bestiary';
-import { useEmitOnChange } from '@/hooks/useEmitOnChange';
+import { uid } from '@/data/uid';
 import { MonsterEditor } from '@/components/MonsterEditor';
 import {
   Dialog,
@@ -17,11 +17,6 @@ import type { MonsterGroupDocument } from '@/documents/monster-groups';
 
 const smallInputClass = 'bg-surface-container-high text-on-surface text-sm font-body px-1.5 py-1 rounded-sm border border-outline-variant/30 focus:outline-none focus:ring-1 focus:ring-primary';
 
-let _nextId = 1;
-function uid() {
-  return _nextId++;
-}
-
 function maliceCostDisplay(f: Feature): string {
   return f.cost ?? '';
 }
@@ -32,6 +27,7 @@ function maliceDescriptionDisplay(f: Feature): string {
 
 function emptyMaliceFeature(): Feature {
   return {
+    id: uid(),
     type: 'feature',
     feature_type: 'trait',
     name: '',
@@ -41,66 +37,58 @@ function emptyMaliceFeature(): Feature {
 }
 
 interface MonsterGroupFormProps {
-  initialSaved: MonsterGroupDocument;
+  value: MonsterGroupDocument;
   onChange: (saved: MonsterGroupDocument) => void;
 }
 
-export function MonsterGroupForm({ initialSaved, onChange }: MonsterGroupFormProps) {
-  const [saved, setSaved] = useState<MonsterGroupDocument>(initialSaved);
-  const [maliceKeys, setMaliceKeys] = useState<number[]>(() => initialSaved.malice.map(() => uid()));
-  const [monsterKeys, setMonsterKeys] = useState<number[]>(() => initialSaved.monsters.map(() => uid()));
+export function MonsterGroupForm({ value, onChange }: MonsterGroupFormProps) {
   const [copyDialogOpen, setCopyDialogOpen] = useState(false);
 
-  useEmitOnChange(saved, onChange);
+  const setMalice = useCallback(
+    (next: Feature[]) => onChange({ ...value, malice: next }),
+    [value, onChange],
+  );
+  const setMonsters = useCallback(
+    (next: Monster[]) => onChange({ ...value, monsters: next }),
+    [value, onChange],
+  );
 
-  const addMalice = useCallback(() => {
-    setSaved((prev) => ({ ...prev, malice: [...prev.malice, emptyMaliceFeature()] }));
-    setMaliceKeys((prev) => [...prev, uid()]);
-  }, []);
+  const addMalice = () => setMalice([...value.malice, emptyMaliceFeature()]);
 
-  const updateMalice = useCallback((index: number, field: string, value: string) => {
-    setSaved((prev) => ({
-      ...prev,
-      malice: prev.malice.map((m, i) => {
-        if (i !== index) return m;
-        if (field === 'cost') return { ...m, cost: value };
-        if (field === 'name') return { ...m, name: value };
-        if (field === 'description') return { ...m, effects: [{ effect: value }] };
+  const updateMalice = (id: number, field: string, fieldValue: string) => {
+    setMalice(
+      value.malice.map((m) => {
+        if (m.id !== id) return m;
+        if (field === 'cost') return { ...m, cost: fieldValue };
+        if (field === 'name') return { ...m, name: fieldValue };
+        if (field === 'description') return { ...m, effects: [{ effect: fieldValue }] };
         return m;
       }),
-    }));
-  }, []);
+    );
+  };
 
-  const removeMalice = useCallback((index: number) => {
-    setSaved((prev) => ({ ...prev, malice: prev.malice.filter((_, i) => i !== index) }));
-    setMaliceKeys((prev) => prev.filter((_, i) => i !== index));
-  }, []);
+  const removeMalice = (id: number) => setMalice(value.malice.filter((m) => m.id !== id));
 
-  const addMonster = useCallback(() => {
-    setSaved((prev) => ({ ...prev, monsters: [...prev.monsters, emptyMonster()] }));
-    setMonsterKeys((prev) => [...prev, uid()]);
-  }, []);
+  const addMonster = () => setMonsters([...value.monsters, emptyMonster()]);
 
-  const updateMonster = useCallback((index: number, monster: Monster) => {
-    setSaved((prev) => ({
-      ...prev,
-      monsters: prev.monsters.map((m, i) => (i === index ? monster : m)),
-    }));
-  }, []);
+  const updateMonster = (id: number, monster: Monster) => {
+    setMonsters(value.monsters.map((m) => (m.id === id ? monster : m)));
+  };
 
-  const removeMonster = useCallback((index: number) => {
-    setSaved((prev) => ({ ...prev, monsters: prev.monsters.filter((_, i) => i !== index) }));
-    setMonsterKeys((prev) => prev.filter((_, i) => i !== index));
-  }, []);
+  const removeMonster = (id: number) => {
+    setMonsters(value.monsters.filter((m) => m.id !== id));
+  };
 
-  const copyFromBestiary = useCallback(async (monsterName: string) => {
-    const source = await loadMonsterByName(monsterName);
-    if (!source) return;
-    const copy = structuredClone(source);
-    setSaved((prev) => ({ ...prev, monsters: [...prev.monsters, copy] }));
-    setMonsterKeys((prev) => [...prev, uid()]);
-    setCopyDialogOpen(false);
-  }, []);
+  const copyFromBestiary = useCallback(
+    async (monsterName: string) => {
+      const source = await loadMonsterByName(monsterName);
+      if (!source) return;
+      const copy = structuredClone(source);
+      setMonsters([...value.monsters, copy]);
+      setCopyDialogOpen(false);
+    },
+    [setMonsters, value.monsters],
+  );
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
@@ -109,24 +97,24 @@ export function MonsterGroupForm({ initialSaved, onChange }: MonsterGroupFormPro
           <h3 className="text-xs font-label font-bold tracking-wide uppercase text-on-surface-variant">
             Malice Features
           </h3>
-          {saved.malice.map((m, i) => (
-            <div key={maliceKeys[i]} className="space-y-1 md:space-y-0 md:flex md:gap-1.5 md:items-start">
+          {value.malice.map((m) => (
+            <div key={m.id} className="space-y-1 md:space-y-0 md:flex md:gap-1.5 md:items-start">
               <div className="flex gap-1.5 items-start">
                 <input
                   className={`${smallInputClass} w-16 text-center`}
                   value={maliceCostDisplay(m)}
-                  onChange={(e) => updateMalice(i, 'cost', e.target.value)}
+                  onChange={(e) => updateMalice(m.id, 'cost', e.target.value)}
                   title="Cost"
                   placeholder="3"
                 />
                 <input
                   className={`${smallInputClass} flex-1 md:w-28 md:flex-none`}
                   value={m.name}
-                  onChange={(e) => updateMalice(i, 'name', e.target.value)}
+                  onChange={(e) => updateMalice(m.id, 'name', e.target.value)}
                   placeholder="Name"
                 />
                 <button
-                  onClick={() => removeMalice(i)}
+                  onClick={() => removeMalice(m.id)}
                   className="md:hidden p-1 text-on-surface-variant/50 hover:text-tertiary transition-colors flex-shrink-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
                   aria-label="Remove malice feature"
                   title="Remove"
@@ -137,11 +125,11 @@ export function MonsterGroupForm({ initialSaved, onChange }: MonsterGroupFormPro
               <input
                 className={`${smallInputClass} w-full md:flex-1`}
                 value={maliceDescriptionDisplay(m)}
-                onChange={(e) => updateMalice(i, 'description', e.target.value)}
+                onChange={(e) => updateMalice(m.id, 'description', e.target.value)}
                 placeholder="Description"
               />
               <button
-                onClick={() => removeMalice(i)}
+                onClick={() => removeMalice(m.id)}
                 className="hidden md:block p-1 text-on-surface-variant/50 hover:text-tertiary transition-colors flex-shrink-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
                 aria-label="Remove malice feature"
                 title="Remove"
@@ -163,12 +151,12 @@ export function MonsterGroupForm({ initialSaved, onChange }: MonsterGroupFormPro
           <h3 className="text-xs font-label font-bold tracking-wide uppercase text-on-surface-variant">
             Monsters
           </h3>
-          {saved.monsters.map((monster, i) => (
+          {value.monsters.map((monster) => (
             <MonsterEditor
-              key={monsterKeys[i]}
+              key={monster.id}
               monster={monster}
-              onChange={(m) => updateMonster(i, m)}
-              onRemove={() => removeMonster(i)}
+              onChange={(m) => updateMonster(monster.id, m)}
+              onRemove={() => removeMonster(monster.id)}
             />
           ))}
           <div className="flex gap-3">

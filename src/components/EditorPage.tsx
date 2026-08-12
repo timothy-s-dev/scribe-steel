@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
@@ -35,9 +35,11 @@ interface EditorPageProps<T extends DocumentMetaFields & { name: string }> {
 }
 
 // Outer orchestrator: handles routing, loading state, and error state.
-// The actual edit UI lives in <DocumentEditor>, which is remounted (via
-// `key`) when the document's identity changes — that's how we initialize
-// local state from async-loaded data without a setState-in-effect mirror.
+// The actual edit UI lives in <DocumentEditor>, which only mounts once
+// we have a known-good initial value (from createDefault for demo, or
+// from the loaded remote document). That way `useState(initial)` inside
+// the editor picks up the right starting value with no effect-based
+// mirror and no remount dance.
 export function EditorPage<T extends DocumentMetaFields & { name: string }>({
   type,
   forceDemo = false,
@@ -61,21 +63,6 @@ export function EditorPage<T extends DocumentMetaFields & { name: string }>({
       ? notFoundLabel(type)
       : null;
 
-  // Placeholder used while the doc is still loading; the editor renders
-  // disabled in this state, so the user never interacts with these values.
-  const initial: T = isDemo
-    ? type.createDefault('')
-    : remote?.data ?? type.createDefault('');
-
-  // Key changes between loading → loaded, which remounts DocumentEditor
-  // with the real `initial` value via useState's normal semantics.
-  const editorKey = isDemo
-    ? 'demo'
-    : remote
-      ? `${fileId}:loaded`
-      : `${fileId}:loading`;
-
-  const isLoading = !isDemo && !remote && !error;
   const indexName = !isDemo
     ? indexData?.items.find((i) => i.fileId === fileId)?.name
     : undefined;
@@ -85,10 +72,12 @@ export function EditorPage<T extends DocumentMetaFields & { name: string }>({
     [navigate],
   );
 
-  return (
-    <div className="h-full flex flex-col overflow-hidden">
-      <PageHeader icon={type.icon} title={type.sectionTitle ?? listTitle(type)} />
-      {error ? (
+  const header = <PageHeader icon={type.icon} title={type.sectionTitle ?? listTitle(type)} />;
+
+  if (error) {
+    return (
+      <div className="h-full flex flex-col overflow-hidden">
+        {header}
         <div className="flex-1 flex flex-col items-center justify-center gap-4">
           <p className="text-sm font-body text-tertiary">{error}</p>
           {!hideBackButton && (
@@ -100,19 +89,39 @@ export function EditorPage<T extends DocumentMetaFields & { name: string }>({
             </button>
           )}
         </div>
-      ) : (
-        <DocumentEditor
-          key={editorKey}
-          type={type}
-          fileId={fileId ?? null}
-          isDemo={isDemo}
-          hideBackButton={hideBackButton}
-          initial={initial}
-          initialDocName={indexName}
-          isLoading={isLoading}
-          onNavigateBack={handleNavigateBack}
-        />
-      )}
+      </div>
+    );
+  }
+
+  // Until the remote doc arrives (in edit mode) we show a spinner stripe
+  // rather than mounting the editor with placeholder data and masking it.
+  if (!isDemo && !remote) {
+    return (
+      <div className="h-full flex flex-col overflow-hidden">
+        {header}
+        <div className="flex-1 flex items-center justify-center">
+          <span className="text-sm font-label text-on-surface-variant/50">Loading...</span>
+        </div>
+      </div>
+    );
+  }
+
+  const initial: T = isDemo
+    ? type.createDefault('')
+    : (type.normalize ? type.normalize(remote!.data) : remote!.data);
+
+  return (
+    <div className="h-full flex flex-col overflow-hidden">
+      {header}
+      <DocumentEditor
+        type={type}
+        fileId={fileId ?? null}
+        isDemo={isDemo}
+        hideBackButton={hideBackButton}
+        initial={initial}
+        initialDocName={indexName}
+        onNavigateBack={handleNavigateBack}
+      />
     </div>
   );
 }
@@ -124,14 +133,14 @@ interface DocumentEditorProps<T extends DocumentMetaFields & { name: string }> {
   hideBackButton: boolean;
   initial: T;
   initialDocName: string | undefined;
-  isLoading: boolean;
   onNavigateBack: () => void;
 }
 
-// Inner component: owns the working copy and save orchestration. Always
-// remounted when the document identity changes (loading → loaded, or
-// switching docs), so `useState(initial)` reliably picks up the right
-// starting value without any effect-based mirroring.
+// Inner component: owns the working copy and save orchestration. Mounts
+// once the document is known; receives a fully-initialized `initial`
+// value that seeds useState. Forms are fully controlled — they read
+// `value` from our state and call `onChange` on every edit — so there's
+// no dedupe hook, no mirror effect, and no remount dance on conflict.
 function DocumentEditor<T extends DocumentMetaFields & { name: string }>({
   type,
   fileId,
@@ -139,15 +148,11 @@ function DocumentEditor<T extends DocumentMetaFields & { name: string }>({
   hideBackButton,
   initial,
   initialDocName,
-  isLoading,
   onNavigateBack,
 }: DocumentEditorProps<T>) {
   const queryClient = useQueryClient();
   const [workingCopy, setWorkingCopy] = useState<T>(initial);
   const [mobileTab, setMobileTab] = useState<MobileTab>('edit');
-  // Bumping `formKey` remounts the form, so adopting a new workingCopy
-  // (e.g. after "use remote") visually resets the form to the new values.
-  const [formKey, setFormKey] = useState(0);
 
   const docName = isDemo
     ? (workingCopy.name || 'Demo')
@@ -170,39 +175,31 @@ function DocumentEditor<T extends DocumentMetaFields & { name: string }>({
     getUpdatedAt,
   });
 
-  // These callbacks don't need useCallback — the form uses `useEmitOnChange`
-  // to dedupe by content, so parent callback identity flipping doesn't
-  // cause spurious saves. ConflictDialog isn't memoized either. Keep it
-  // plain so we don't have to track deps across autoSave's object identity.
-  const handleChange = (next: T) => {
+  const handleChange = useCallback((next: T) => {
     setWorkingCopy(next);
-    if (isDemo || isLoading || autoSave.conflict) return;
+    if (isDemo || autoSave.conflict) return;
     autoSave.triggerSave(next);
-  };
+  }, [isDemo, autoSave]);
 
-  // Conflict resolution workflows live here, not in the hook — the hook
-  // just reports the conflict; composing the "accept remote" vs "keep
-  // local" sequences is a UI concern.
   const handleUseRemote = () => {
     if (!autoSave.conflict) return;
     const { remoteData, remoteVersion } = autoSave.conflict;
-    setWorkingCopy(remoteData as T);
-    // Sync the cache so subsequent saves see the new version as current.
+    const normalized = type.normalize
+      ? type.normalize(remoteData as T)
+      : (remoteData as T);
+    setWorkingCopy(normalized);
     if (fileId !== null) {
       queryClient.setQueryData(
         [type.category as Category, 'document', fileId],
         { data: remoteData, version: remoteVersion },
       );
     }
-    setFormKey((k) => k + 1);
     autoSave.clearConflict();
   };
 
   const handleKeepLocal = () => {
     if (!autoSave.conflict) return;
     const { remoteVersion } = autoSave.conflict;
-    // Bump the cached version to the one we just learned is current
-    // server-side, so runSave's next read sees itself as up-to-date.
     if (fileId !== null) {
       queryClient.setQueryData<{ data: T; version: number }>(
         [type.category as Category, 'document', fileId],
@@ -215,17 +212,9 @@ function DocumentEditor<T extends DocumentMetaFields & { name: string }>({
 
   const hasPreview = !!type.buildSource;
 
-  // `contents` makes the wrapper transparent to flex layout, so the form's
-  // own outer div keeps its flex-child styling. During loading we dim and
-  // disable via the direct-child variant — pointer-events / opacity don't
-  // apply to a display:contents element itself.
-  const formPanelWrapperClass = isLoading
-    ? 'contents [&>*]:pointer-events-none [&>*]:opacity-50'
-    : 'contents';
-  const formPanel = (
-    <div className={formPanelWrapperClass}>
-      <type.FormComponent key={formKey} initialSaved={workingCopy} onChange={handleChange} />
-    </div>
+  const formPanel = useMemo(
+    () => <type.FormComponent value={workingCopy} onChange={handleChange} />,
+    [type, workingCopy, handleChange],
   );
 
   const previewPanel = hasPreview ? (
@@ -250,11 +239,7 @@ function DocumentEditor<T extends DocumentMetaFields & { name: string }>({
     formPanel
   );
 
-  const statusText = isLoading
-    ? 'Loading...'
-    : !isDemo
-      ? saveStatusLabel(autoSave.saveStatus)
-      : '';
+  const statusText = !isDemo ? saveStatusLabel(autoSave.saveStatus) : '';
 
   return (
     <>

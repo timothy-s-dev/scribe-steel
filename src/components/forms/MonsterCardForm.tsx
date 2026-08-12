@@ -1,14 +1,18 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown } from 'lucide-react';
 import { useIndex } from '@/hooks/queries/useIndex';
 import { useDocuments } from '@/hooks/queries/useDocument';
-import { useEmitOnChange } from '@/hooks/useEmitOnChange';
+import { normalizeMonster } from '@/data/bestiary.helpers';
 import type { IndexItem } from '@/data/types';
 import type { MonsterGroup, Monster, MonsterSummary } from '@/data/bestiary';
 import type { MonsterCardsDocument } from '@/documents/monster-cards';
 
+function monsterSignature(monsters: { name: string }[]): string {
+  return monsters.map((m) => m.name).join('\0');
+}
+
 interface MonsterCardFormProps {
-  initialSaved: MonsterCardsDocument;
+  value: MonsterCardsDocument;
   onChange: (saved: MonsterCardsDocument) => void;
 }
 
@@ -37,7 +41,7 @@ function sortedMonsters(monsters: MonsterSummary[]): MonsterSummary[] {
   });
 }
 
-export function MonsterCardForm({ initialSaved, onChange }: MonsterCardFormProps) {
+export function MonsterCardForm({ value, onChange }: MonsterCardFormProps) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
@@ -113,18 +117,33 @@ export function MonsterCardForm({ initialSaved, onChange }: MonsterCardFormProps
       if (group) {
         for (const name of monsterNames) {
           const m = group.monsters.find((mon) => mon.name === name);
-          if (m) monsters.push(m);
+          if (m) monsters.push(normalizeMonster(m));
         }
       }
     }
     return monsters;
   }, [selectedByGroup, groups, selectedGroupIds, groupData]);
 
-  const emitValue = useMemo(
-    () => ({ ...initialSaved, monsters: loadedMonsters }),
-    [initialSaved, loadedMonsters],
-  );
-  useEmitOnChange(emitValue, onChange);
+  // The picker's selection is pure view-state; the canonical data is the
+  // resolved list of monsters it produces. Emit upward whenever that
+  // resolved list changes content-wise.
+  //
+  // The emit is keyed on a *signature* (content-only) tracked via a ref,
+  // not a comparison against `value.monsters`. Parent re-renders churn
+  // `value` and `onChange` identity on every cycle (e.g. useAutoSave
+  // returns a fresh object), and an equality check against `value`
+  // races with those re-renders — the signature ref is monotonic in
+  // selection changes only, which is what we actually care about.
+  const lastEmittedSigRef = useRef<string>(monsterSignature(value.monsters));
+  const nextSig = monsterSignature(loadedMonsters);
+  const emit = useEffectEvent(() => {
+    onChange({ ...value, monsters: loadedMonsters });
+  });
+  useEffect(() => {
+    if (nextSig === lastEmittedSigRef.current) return;
+    lastEmittedSigRef.current = nextSig;
+    emit();
+  }, [nextSig]);
 
   return (
     <div className="flex-1 min-w-0 md:w-80 md:flex-none flex flex-col overflow-hidden md:border-r border-outline-variant/20">
